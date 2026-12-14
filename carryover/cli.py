@@ -1,6 +1,7 @@
 """Command line entry point: run, undo, redo, validate.
 
-Exit codes: 0 ok, 2 input cannot be processed, 3 queue above threshold (outputs still written), 4 another run holds the lock.
+Exit codes: 0 ok, 2 input cannot be processed, 3 needs attention: queue or lost reviews above threshold, or a field
+could not be mapped (outputs still written), 4 another run holds the lock.
 """
 
 import argparse
@@ -145,11 +146,21 @@ def cmd_run(args):
                       "carried": last["target_rows"]["carry_confirmed"] + last["target_rows"]["carry_rejected"],
                       "queue": last["target_rows"]["queue"], "lost_reviews": last["source_reviews"]["lost"],
                       "new_ledger_events": new_events, "seconds": round(elapsed, 3)}, sort_keys=True))
+    attention = False
+    for issue in pack.issues:
+        if issue["kind"] in ("inferred_field_rename", "unmapped_field"):
+            print(f"warning: {issue['detail']}", file=sys.stderr)
+            attention = attention or issue["kind"] == "unmapped_field"
     reviews_in = max(last["reviews_in"], 1)
     if last["target_rows"]["queue"] / reviews_in > args.max_queue_fraction:
         print(f"queue above threshold {args.max_queue_fraction:.0%} of incoming reviews", file=sys.stderr)
-        return EXIT_QUEUE
-    return EXIT_OK
+        attention = True
+    lost_limit = cfg.get("lost_threshold_fraction", 0.1)
+    if last["source_reviews"]["lost"] / reviews_in > lost_limit:
+        print(f"reviews not carried above threshold {lost_limit:.0%} of incoming reviews; see report.md",
+              file=sys.stderr)
+        attention = True
+    return EXIT_QUEUE if attention else EXIT_OK
 
 
 def cmd_undo(args, redo=False):

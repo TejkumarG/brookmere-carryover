@@ -30,20 +30,89 @@ def load_config(path=None):
         return json.load(f)
 
 
+_RENAME_PATTERNS = [
+    re.compile(r"`([\w-]+)`\s*(?:is now|becomes|->|→|=>|"
+               r"(?:has been |is |was )?(?:renamed|changed)(?: to| as| into)?|"
+               r"(?:is |has been |was )?replaced (?:by|with))\s*`([\w-]+)`", re.I),
+    re.compile(r"(?:renamed|renames|rename)\s+`([\w-]+)`\s+(?:to|as|into)\s+`([\w-]+)`", re.I),
+]
+
+
+def changelog_renames(text):
+    """Field renames stated in a changelog, in any of the common phrasings (names must be in backticks)."""
+    out = {}
+    for pattern in _RENAME_PATTERNS:
+        for old, new in pattern.findall(text):
+            if old != new:
+                out[old] = new
+    return out
+
+
 def predicate_map(pack, cfg, source_version, target_version):
     """Old predicate -> new predicate across every release in (source, target], composed in order.
 
-    Each release's renames come from its changelog ("`a` is now `b`"), falling back to config defaults.
+    Each release's renames come from its changelog, falling back to config defaults.
     """
     mapping = {}
     for v in range(source_version + 1, target_version + 1):
         step = dict(cfg.get("predicate_map_defaults", {}).get(str(v), {}))
-        for old, new in re.findall(r"`([\w-]+)`\s+is now\s+`([\w-]+)`", pack.changelogs.get(v, "")):
-            step[old] = new
+        step.update(changelog_renames(pack.changelogs.get(v, "")))
         mapping = {k: step.get(val, val) for k, val in mapping.items()}
         for old, new in step.items():
             mapping.setdefault(old, new)
     return mapping
+
+
+def infer_renames(pack, sources, targets, src_v, tgt_v, min_support=3, min_share=0.9):
+    """Infer renames for old fields that do not exist in the new version and were not stated anywhere.
+
+    Evidence: claims in the same region, document and asset with an identical normalised object. A rename
+    is accepted only with enough support and a clear majority; each one is logged as an input issue.
+    Unresolved fields are logged too, so reviews are never lost silently.
+    """
+    target_fields = {t.predicate for t in targets}
+    source_fields = {p.predicate for p in sources}
+    missing = sorted(source_fields - target_fields)
+    if not missing:
+        return {}
+    new_only = target_fields - source_fields
+    by_key = {}
+    for t in targets:
+        if t.predicate in new_only:
+            by_key.setdefault((t.claim["region"], t.claim["doc_id"], t.subject, t.obj), set()).add(t.predicate)
+    proposals, evidence = {}, {}
+    for field_name in missing:
+        votes, matched = {}, 0
+        claims = [p for p in sources if p.predicate == field_name]
+        for p in claims:
+            cands = by_key.get((p.claim["region"], p.claim["doc_id"], p.subject, p.obj), set())
+            matched += bool(cands)
+            for cand in cands:  # one vote per claim and candidate
+                votes[cand] = votes.get(cand, 0) + 1
+        ranked = sorted(votes, key=lambda k: (-votes[k], k))
+        evidence[field_name] = (votes, matched, len(claims))
+        if (ranked and votes[ranked[0]] >= min_support and votes[ranked[0]] / matched >= min_share
+                and (len(ranked) == 1 or votes[ranked[1]] < votes[ranked[0]])):
+            proposals[field_name] = ranked[0]
+    # two old fields claiming the same new field is ambiguous: accept neither
+    taken = {}
+    for old, new in proposals.items():
+        taken.setdefault(new, []).append(old)
+    inferred = {old: new for old, new in proposals.items() if len(taken[new]) == 1}
+    for field_name in missing:
+        votes, matched, n = evidence[field_name]
+        if field_name in inferred:
+            best = inferred[field_name]
+            pack.issue("inferred_field_rename", f"claims_v{tgt_v}.jsonl",
+                       f"field '{field_name}' (v{src_v}) not in v{tgt_v} and no rename stated; inferred '{best}': "
+                       f"{votes[best]} of {matched} matching claims (of {n}) have the same asset and object under it",
+                       old=field_name, new=best)
+        else:
+            pack.issue("unmapped_field", f"claims_v{tgt_v}.jsonl",
+                       f"field '{field_name}' (v{src_v}, {n} claims) does not exist in v{tgt_v} and no rename was "
+                       f"stated or could be inferred safely (evidence: {votes or 'none'}); its reviews are not "
+                       f"carried", field=field_name)
+    return inferred
 
 
 @dataclass
@@ -58,6 +127,7 @@ class Prepared:
     parts: list
     anchors: list
     negative: bool
+    field_note: str = ""
 
     @property
     def id(self):
@@ -139,6 +209,13 @@ def run_step(pack, cfg, src_v, tgt_v, status, suppressed_ids=frozenset()):
     identity = {}
     sources = [_prepare(pack, c, resolver, norm, pmap) for _, c in sorted(pack.claims[src_v].items())]
     targets = [_prepare(pack, c, resolver, norm, identity) for _, c in sorted(pack.claims[tgt_v].items())]
+    inferred = infer_renames(pack, sources, targets, src_v, tgt_v)
+    for p in sources:
+        if p.predicate in inferred:
+            p.field_note = (f"field rename {p.predicate} -> {inferred[p.predicate]} inferred from the data, "
+                            f"not stated in the changelog")
+            p.predicate = inferred[p.predicate]
+    target_fields = {t.predicate for t in targets}
 
     index = {}
     for t in targets:
@@ -196,7 +273,10 @@ def run_step(pack, cfg, src_v, tgt_v, status, suppressed_ids=frozenset()):
         if not st or st["kind"] not in ("confirmed", "rejected") or p.id in referenced:
             continue
         edges = edges_by_source.get(p.id, [])
-        if not edges:
+        if not edges and p.predicate not in target_fields:
+            why = (f"field '{p.predicate}' does not exist in v{tgt_v} and no rename was stated or could be "
+                   f"inferred (see issues.jsonl)")
+        elif not edges:
             why = "no claim in the new version is anchored to the same text, asset and field"
             if p.subject_status in ("unknown", "ambiguous"):
                 why += f" ({p.subject_note})"
@@ -330,7 +410,9 @@ def _decide(pack, t, edges, status, src_v, tgt_v):
 def _carry_rule(rels, carries, t):
     p = carries[0][1].src
     notes = []
-    if p.claim["predicate"] != t.claim["predicate"]:
+    if p.field_note:
+        notes.append(p.field_note)
+    elif p.claim["predicate"] != t.claim["predicate"]:
         notes.append(f"field renamed {p.claim['predicate']} -> {t.claim['predicate']}")
     if p.subject != p.claim["subject"]:
         notes.append(p.subject_note)

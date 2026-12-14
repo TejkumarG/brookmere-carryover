@@ -2,7 +2,7 @@
   "predicate_map_defaults": {
     "2": {"root_cause": "caused_by", "fixed_by": "remediated_by"}
   },
-  "list_separators": [" and ", ", ", "; "],
+  "list_separators": [" and ", ", ", "; ", " as well as "],
   "merge_separators": [" and "],
   "shorthand": {
     "pmp": "pump", "vlv": "valve", "blwr": "blower", "cd": "dosing unit",
@@ -19,5 +19,6 @@
   },
   "filler_words": ["very", "loud", "bad", "again", "hot"],
   "subject_prefix_aliases": {"pmp": "P", "pump": "P", "vlv": "V", "valve": "V", "blwr": "B", "blower": "B", "cd": "CD"},
-  "queue_threshold_fraction": 0.25
+  "queue_threshold_fraction": 0.25,
+  "lost_threshold_fraction": 0.1
 }

@@ -224,6 +224,48 @@ class TestChain(Tmp):
                     and any(l["v2_claim_id"] == cid and l["relation"] == "same" for l in labels.values())}
         self.assertEqual(carried_v3, expected)
 
+    def _v3_with_changelog(self, text):
+        pack_dir, _ = self.make_v3()
+        path = os.path.join(pack_dir, "pipeline_changelog_v3.md")
+        if text is None:
+            os.unlink(path)
+        else:
+            with open(path, "w") as f:
+                f.write(text)
+        return pack_dir
+
+    def test_changelog_wordings_and_missing_changelog_lose_nothing(self):
+        expected = None
+        for text in ["- `owned_by` is now `owner_team`.", "- renamed `owned_by` to `owner_team`",
+                     "- `owned_by` -> `owner_team`", "- `owned_by` has been replaced by `owner_team`",
+                     "- owned_by to owner_team (no backticks)", None]:
+            pack, steps = run_pack(self._v3_with_changelog(text), load_config())
+            got = sorted((r["claim_id"], r["action"], r.get("decision")) for r in steps[1].rows)
+            expected = expected or got
+            self.assertEqual(got, expected, text)
+            self.assertEqual(steps[1].lost, [], text)
+
+    def test_unmappable_field_is_loud_not_silent(self):
+        pack_dir = self._v3_with_changelog(None)
+        # make the renamed field ambiguous: half its claims under one new name, half under another
+        p = os.path.join(pack_dir, "claims_v3.jsonl")
+        rows = load_jsonl(p)
+        n = 0
+        for r in rows:
+            if r["predicate"] == "owner_team":
+                r["predicate"] = "owner_team" if n % 2 else "team_owner"
+                n += 1
+        with open(p, "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+        out = os.path.join(self.tmp, "o")
+        r = cli("run", "--pack", pack_dir, "--out", out)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("owned_by", r.stderr)
+        issues = load_jsonl(os.path.join(out, "issues.jsonl"))
+        self.assertIn("unmapped_field", {i["kind"] for i in issues})
+        lost = load_jsonl(os.path.join(out, "steps", "v2_to_v3_lost.jsonl"))
+        self.assertTrue(lost and all("does not exist in v3" in x["reason"] for x in lost))
+
     def test_prior_carry_matches_full_chain(self):
         pack_dir, _ = self.make_v3()
         out_full = os.path.join(self.tmp, "full")
