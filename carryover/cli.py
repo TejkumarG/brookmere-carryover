@@ -1,0 +1,207 @@
+"""Command line entry point: run, undo, redo, validate.
+
+Exit codes: 0 ok, 2 input cannot be processed, 3 queue above threshold (outputs still written), 4 another run holds the lock.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+from collections import Counter
+
+from .engine import TOOL_VERSION, load_config, run_pack
+from .pack import PackError, load_pack
+from .store import Ledger, LockedError, dumps, read_jsonl, run_lock, write_atomic, write_jsonl
+
+EXIT_OK, EXIT_INPUT, EXIT_QUEUE, EXIT_LOCKED = 0, 2, 3, 4
+
+
+def _code_hash():
+    h = hashlib.sha256()
+    pkg = os.path.dirname(os.path.abspath(__file__))
+    for name in sorted(os.listdir(pkg)):
+        if name.endswith(".py"):
+            with open(os.path.join(pkg, name), "rb") as f:
+                h.update(name.encode() + f.read())
+    return h.hexdigest()
+
+
+def _summary(pack, step, status_before):
+    reviewed = {cid: st["kind"] for cid, st in status_before.items() if st["kind"] in ("confirmed", "rejected")}
+    carried_src, queued_src = set(), set()
+    for r in step.rows:
+        (carried_src if r["action"] == "carry" else queued_src).update(r["source_claim_ids"])
+    lost = {r["claim_id"] for r in step.lost}
+    per_region = {}
+    for r in step.rows:
+        c = per_region.setdefault(r["region"], Counter())
+        c["carry_" + r.get("decision", "")] += r["action"] == "carry"
+        c["queue"] += r["action"] == "queue"
+    for r in step.lost:
+        per_region.setdefault(r["region"], Counter())["lost_reviews"] += 1
+    return {
+        "step": f"v{step.source_version}->v{step.target_version}",
+        "source_claims": len(pack.claims[step.source_version]),
+        "target_claims": len(pack.claims[step.target_version]),
+        "reviews_in": len(reviewed),
+        "reviews_in_by_decision": dict(sorted(Counter(reviewed.values()).items())),
+        "target_rows": {
+            "carry_confirmed": sum(1 for r in step.rows if r.get("decision") == "confirmed"),
+            "carry_rejected": sum(1 for r in step.rows if r.get("decision") == "rejected"),
+            "queue": sum(1 for r in step.rows if r["action"] == "queue"),
+            "queue_high_priority": sum(1 for r in step.rows if r.get("priority") == "high"),
+        },
+        "source_reviews": {
+            "carried": len(carried_src & reviewed.keys()),
+            "queued_only": len((queued_src - carried_src) & reviewed.keys()),
+            "lost": len(lost),
+        },
+        "suppressed_by_undo": len(step.suppressed),
+        "carry_rules": dict(sorted(Counter(r["rule_id"] for r in step.rows if r["action"] == "carry").items())),
+        "per_region": {k: dict(sorted(v.items())) for k, v in sorted(per_region.items())},
+    }
+
+
+def _report(summaries, final_rows, lost, issues):
+    lines = ["# Review carry-over report", ""]
+    for s in summaries:
+        lines += [f"## Step {s['step']}", "",
+                  "| Measure | Count |", "|---|---|",
+                  f"| Reviews coming in | {s['reviews_in']} |",
+                  f"| Target claims carried as confirmed | {s['target_rows']['carry_confirmed']} |",
+                  f"| Target claims carried as rejected | {s['target_rows']['carry_rejected']} |",
+                  f"| Queue (high priority) | {s['target_rows']['queue']} ({s['target_rows']['queue_high_priority']}) |",
+                  f"| Reviews lost | {s['source_reviews']['lost']} |",
+                  f"| Carries suppressed by undo | {s['suppressed_by_undo']} |", ""]
+    queue = [r for r in final_rows if r["action"] == "queue"]
+    lines += ["## Queue (final step)", ""]
+    if not queue:
+        lines.append("Empty.")
+    for r in sorted(queue, key=lambda r: (r["priority"] != "high", r["region"], r["claim_id"])):
+        lines.append(f"- **{r['claim_id']}** ({r['region']}, {r['doc_id']}, {r['priority']}): {r['reason']}")
+    lines += ["", "## Reviews not carried (final step)", ""]
+    for r in lost:
+        lines.append(f"- {r['claim_id']} ({r['region']}, {r['doc_id']}, was {r['decision']}): {r['reason']}")
+    if not lost:
+        lines.append("None.")
+    lines += ["", "## Input issues", ""]
+    for i in issues:
+        lines.append(f"- {i['kind']} in {i['file']}: {i['detail']}")
+    if not issues:
+        lines.append("None.")
+    return "\n".join(lines) + "\n"
+
+
+def cmd_run(args):
+    cfg = load_config(args.config)
+    out = args.out
+    try:
+        with run_lock(out):
+            t0 = time.perf_counter()
+            ledger = Ledger(out)
+            undone = ledger.undone()
+            prior = read_jsonl(args.prior_carry) if args.prior_carry else None
+            pack, steps = run_pack(args.pack, cfg, prior_rows=prior, suppressed_ids=undone)
+            elapsed = time.perf_counter() - t0
+            if not steps:
+                print("nothing to do: the pack has no later claims version than the reviewed one", file=sys.stderr)
+                return EXIT_INPUT
+            run_hash = hashlib.sha256(json.dumps({
+                "inputs": pack.input_hashes, "tool": TOOL_VERSION, "code": _code_hash(), "config": cfg,
+                "prior": sorted(dumps(r) for r in prior or []), "undone": sorted(undone)},
+                sort_keys=True).encode()).hexdigest()[:16]
+
+            from .engine import chain_status, _status_from_reviews
+            _, status = chain_status(pack, prior)
+            summaries = []
+            for step in steps:
+                summaries.append(_summary(pack, step, status))
+                name = f"v{step.source_version}_to_v{step.target_version}"
+                write_jsonl(os.path.join(out, "steps", f"{name}.jsonl"), step.rows)
+                write_jsonl(os.path.join(out, "steps", f"{name}_lost.jsonl"), step.lost)
+                status = dict(step.status)
+                if pack.reviews.get(step.target_version):
+                    status.update(_status_from_reviews(pack.reviews[step.target_version], step.target_version))
+            final = steps[-1]
+            write_jsonl(os.path.join(out, "issues.jsonl"), pack.issues)
+            summary = {"run_id": run_hash, "tool_version": TOOL_VERSION, "pack": os.path.abspath(args.pack),
+                       "input_sha256": pack.input_hashes, "steps": summaries, "input_issues": len(pack.issues)}
+            write_atomic(os.path.join(out, "summary.json"), json.dumps(summary, indent=2, sort_keys=True) + "\n")
+            write_atomic(os.path.join(out, "report.md"), _report(summaries, final.rows, final.lost, pack.issues))
+            # the scored file goes last so its presence means the run completed
+            write_jsonl(os.path.join(out, "carryover.jsonl"), final.rows)
+            new_events = sum(ledger.record_carries(s.rows, run_hash) for s in steps)
+    except LockedError as e:
+        print(str(e), file=sys.stderr)
+        return EXIT_LOCKED
+    except PackError as e:
+        print(f"input error: {e}", file=sys.stderr)
+        return EXIT_INPUT
+
+    last = summaries[-1]
+    print(json.dumps({"run_id": run_hash, "out": os.path.abspath(out), "final_step": last["step"],
+                      "carried": last["target_rows"]["carry_confirmed"] + last["target_rows"]["carry_rejected"],
+                      "queue": last["target_rows"]["queue"], "lost_reviews": last["source_reviews"]["lost"],
+                      "new_ledger_events": new_events, "seconds": round(elapsed, 3)}, sort_keys=True))
+    reviews_in = max(last["reviews_in"], 1)
+    if last["target_rows"]["queue"] / reviews_in > args.max_queue_fraction:
+        print(f"queue above threshold {args.max_queue_fraction:.0%} of incoming reviews", file=sys.stderr)
+        return EXIT_QUEUE
+    return EXIT_OK
+
+
+def cmd_undo(args, redo=False):
+    ledger = Ledger(args.out)
+    try:
+        with run_lock(args.out):
+            fn = ledger.redo if redo else ledger.undo
+            changed = fn(args.carry_id, args.by, args.note)
+    except KeyError as e:
+        print(str(e), file=sys.stderr)
+        return EXIT_INPUT
+    except LockedError as e:
+        print(str(e), file=sys.stderr)
+        return EXIT_LOCKED
+    verb = "redo" if redo else "undo"
+    print(f"{verb} {'recorded' if changed else 'already in effect'} for {args.carry_id}; rerun to apply")
+    return EXIT_OK
+
+
+def cmd_validate(args):
+    try:
+        pack = load_pack(args.pack)
+    except PackError as e:
+        print(f"input error: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    print(json.dumps({"versions": pack.versions, "reviews": {v: len(r) for v, r in pack.reviews.items()},
+                      "issues": pack.issues}, indent=2))
+    return EXIT_OK
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="carryover", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="carry reviews through every claims version in a pack")
+    r.add_argument("--pack", required=True)
+    r.add_argument("--out", default="out")
+    r.add_argument("--config")
+    r.add_argument("--prior-carry", help="carryover.jsonl from an earlier run, used as the starting reviews")
+    r.add_argument("--max-queue-fraction", type=float, default=None)
+    for name in ("undo", "redo"):
+        u = sub.add_parser(name, help=f"{name} one carried review (takes effect on the next run)")
+        u.add_argument("--out", default="out")
+        u.add_argument("--carry-id", required=True)
+        u.add_argument("--by", required=True)
+        u.add_argument("--note", default="")
+    v = sub.add_parser("validate", help="check a pack and list input issues")
+    v.add_argument("--pack", required=True)
+    args = ap.parse_args(argv)
+    if args.cmd == "run":
+        if args.max_queue_fraction is None:
+            args.max_queue_fraction = load_config(args.config).get("queue_threshold_fraction", 0.25)
+        return cmd_run(args)
+    if args.cmd in ("undo", "redo"):
+        return cmd_undo(args, redo=args.cmd == "redo")
+    return cmd_validate(args)
