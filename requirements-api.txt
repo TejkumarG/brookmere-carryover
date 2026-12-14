@@ -1,0 +1,3 @@
+# Only for the optional HTTP API (./serve.sh). The command-line tool needs no packages.
+fastapi==0.128.0
+uvicorn==0.40.0

@@ -20,6 +20,25 @@ Other packs (for example the hidden set or version 3):
 
 **Exit codes:** `0` ok. `2` input cannot be processed (missing or unreadable file, invalid `--prior-carry`, bad config, output folder not writable). `3` needs attention: the queue is above `queue_threshold_fraction` or lost reviews are above `lost_threshold_fraction` of incoming reviews, a field could not be mapped, or no reviews came in. Outputs are still written, so a release pipeline can gate on it. `4` another run holds the lock.
 
+## Optional HTTP API (FastAPI)
+
+The command line above needs no packages. For callers that prefer HTTP, a thin FastAPI layer runs the same engine through the same function and writes the same files:
+
+```sh
+pip install -r requirements-api.txt       # fastapi 0.128, uvicorn 0.40
+./serve.sh                                # http://127.0.0.1:8000/docs (Swagger UI)
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /runs` | Run on `pack_dir`, write to `out_dir` (optional `prior_carry`, `max_queue_fraction`). Returns `status` ok / needs_attention / input_error, matching exit codes 0 / 3 / 2; 409 if locked |
+| `GET /runs/summary`, `/runs/rows`, `/runs/queue`, `/runs/lost`, `/runs/issues` | Read the outputs of the last run in `out_dir` (rows filter by `action` and `region`) |
+| `POST /carries/undo`, `POST /carries/redo` | Record an undo or redo in the ledger; applied on the next run |
+| `GET /packs/validate` | Check a pack without running |
+| `GET /health` | Liveness |
+
+The API reads and writes local folders named in the request, so it listens on localhost only and has no authentication. It is not meant to be exposed on a network.
+
 ## What it writes (`out/`)
 
 | File | Content |
@@ -88,7 +107,7 @@ Synthetic version 3 (`eval/make_v3.py`: a field rename, an asset rename, one cor
 python3 -m unittest discover -s tests
 ```
 
-The 28 tests cover the labelled examples, region isolation (including a same-id twin in the other region), identical reruns, restart after a torn ledger line and a stale lock, undo and redo, malformed and duplicate rows, conflicting reviews, bad spans, injected instructions, the v1 to v3 chain, a `--prior-carry` run matching the full chain, changelog wording variants, and a regression test for each wrong carry found by the independent test agents.
+The 32 tests (4 of them for the API, skipped if FastAPI is not installed) cover the labelled examples, region isolation (including a same-id twin in the other region), identical reruns, restart after a torn ledger line and a stale lock, undo and redo, malformed and duplicate rows, conflicting reviews, bad spans, injected instructions, the v1 to v3 chain, a `--prior-carry` run matching the full chain, changelog wording variants, and a regression test for each wrong carry found by the independent test agents.
 
 ## Independent testing
 

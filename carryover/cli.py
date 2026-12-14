@@ -139,26 +139,32 @@ def _fraction(text):
     return value
 
 
-def cmd_run(args):
-    out = args.out
+def execute_run(pack_dir, out, config=None, prior_carry=None, max_queue_fraction=None):
+    """Run the carry-over and write outputs. Returns (exit_code, result or None, messages).
+
+    Shared by the command line and the HTTP API so both behave identically.
+    """
+    messages = []
     try:
-        cfg = load_config(args.config)
+        cfg = load_config(config)
+        if max_queue_fraction is None:
+            max_queue_fraction = cfg.get("queue_threshold_fraction", 0.25)
         with run_lock(out):
             remove_temp_files(out)
             t0 = time.perf_counter()
             ledger = Ledger(out)
             undone = ledger.undone()
-            prior = load_prior(args.prior_carry) if args.prior_carry else None
-            pack, steps = run_pack(args.pack, cfg, prior_rows=prior, suppressed_ids=undone)
+            prior = load_prior(prior_carry) if prior_carry else None
+            pack, steps = run_pack(pack_dir, cfg, prior_rows=prior, suppressed_ids=undone)
             elapsed = time.perf_counter() - t0
             if not steps:
                 orphan = sorted(v for v in pack.reviews if not pack.claims.get(v))
                 if orphan:
-                    print(f"nothing to do: reviews_v{orphan[0]}.jsonl has no matching claims_v{orphan[0]}.jsonl; "
-                          f"add it or pass --prior-carry", file=sys.stderr)
+                    messages.append(f"nothing to do: reviews_v{orphan[0]}.jsonl has no matching "
+                                    f"claims_v{orphan[0]}.jsonl; add it or pass --prior-carry")
                 else:
-                    print("nothing to do: the pack has no later claims version than the reviewed one", file=sys.stderr)
-                return EXIT_INPUT
+                    messages.append("nothing to do: the pack has no later claims version than the reviewed one")
+                return EXIT_INPUT, None, messages
             run_hash = hashlib.sha256(json.dumps({
                 "inputs": pack.input_hashes, "tool": TOOL_VERSION, "code": _code_hash(), "config": cfg,
                 "prior": sorted(dumps(r) for r in prior or []), "undone": sorted(undone)},
@@ -177,7 +183,7 @@ def cmd_run(args):
                     status.update(_status_from_reviews(pack.reviews[step.target_version], step.target_version))
             final = steps[-1]
             write_jsonl(os.path.join(out, "issues.jsonl"), pack.issues)
-            summary = {"run_id": run_hash, "tool_version": TOOL_VERSION, "pack": os.path.abspath(args.pack),
+            summary = {"run_id": run_hash, "tool_version": TOOL_VERSION, "pack": os.path.abspath(pack_dir),
                        "input_sha256": pack.input_hashes, "steps": summaries, "input_issues": len(pack.issues)}
             write_atomic(os.path.join(out, "summary.json"), json.dumps(summary, indent=2, sort_keys=True) + "\n")
             write_atomic(os.path.join(out, "report.md"), _report(summaries, final.rows, final.lost, pack.issues))
@@ -185,58 +191,66 @@ def cmd_run(args):
             write_jsonl(os.path.join(out, "carryover.jsonl"), final.rows)
             new_events = sum(ledger.record_carries(s.rows, run_hash) for s in steps)
     except LockedError as e:
-        print(str(e), file=sys.stderr)
-        return EXIT_LOCKED
+        return EXIT_LOCKED, None, [str(e)]
     except PackError as e:
-        print(f"input error: {e}", file=sys.stderr)
-        return EXIT_INPUT
+        return EXIT_INPUT, None, [f"input error: {e}"]
     except (OSError, ValueError) as e:  # unreadable config, unwritable out dir
-        print(f"error: {e}", file=sys.stderr)
-        return EXIT_INPUT
+        return EXIT_INPUT, None, [f"error: {e}"]
 
     last = summaries[-1]
-    print(json.dumps({"run_id": run_hash, "out": os.path.abspath(out), "final_step": last["step"],
-                      "carried": last["target_rows"]["carry_confirmed"] + last["target_rows"]["carry_rejected"],
-                      "queue": last["target_rows"]["queue"], "lost_reviews": last["source_reviews"]["lost"],
-                      "new_ledger_events": new_events, "seconds": round(elapsed, 3)}, sort_keys=True))
+    result = {"run_id": run_hash, "out": os.path.abspath(out), "final_step": last["step"],
+              "carried": last["target_rows"]["carry_confirmed"] + last["target_rows"]["carry_rejected"],
+              "queue": last["target_rows"]["queue"], "lost_reviews": last["source_reviews"]["lost"],
+              "new_ledger_events": new_events, "seconds": round(elapsed, 3)}
     attention = False
     for issue in pack.issues:
         if issue["kind"] in ("inferred_field_rename", "unmapped_field"):
-            print(f"warning: {issue['detail']}", file=sys.stderr)
+            messages.append(f"warning: {issue['detail']}")
             attention = attention or issue["kind"] == "unmapped_field"
     if last["reviews_in"] == 0:
-        print("no reviews came in: nothing was carried (check reviews or --prior-carry)", file=sys.stderr)
+        messages.append("no reviews came in: nothing was carried (check reviews or --prior-carry)")
         attention = True
     reviews_in = max(last["reviews_in"], 1)
-    if last["target_rows"]["queue"] / reviews_in > args.max_queue_fraction:
-        print(f"queue above threshold {args.max_queue_fraction:.0%} of incoming reviews", file=sys.stderr)
+    if last["target_rows"]["queue"] / reviews_in > max_queue_fraction:
+        messages.append(f"queue above threshold {max_queue_fraction:.0%} of incoming reviews")
         attention = True
     lost_limit = cfg.get("lost_threshold_fraction", 0.1)
     if last["source_reviews"]["lost"] / reviews_in > lost_limit:
-        print(f"reviews not carried above threshold {lost_limit:.0%} of incoming reviews; see report.md",
-              file=sys.stderr)
+        messages.append(f"reviews not carried above threshold {lost_limit:.0%} of incoming reviews; see report.md")
         attention = True
-    return EXIT_QUEUE if attention else EXIT_OK
+    return (EXIT_QUEUE if attention else EXIT_OK), result, messages
+
+
+def cmd_run(args):
+    code, result, messages = execute_run(args.pack, args.out, args.config, args.prior_carry, args.max_queue_fraction)
+    if result is not None:
+        print(json.dumps(result, sort_keys=True))
+    for m in messages:
+        print(m, file=sys.stderr)
+    return code
+
+
+def execute_mark(out, carry_id, by, note="", redo=False):
+    """Record an undo or redo in the ledger. Returns (exit_code, message)."""
+    if not os.path.isfile(os.path.join(out, "ledger.jsonl")):
+        return EXIT_INPUT, f"no ledger in {out}: run the tool there first"
+    ledger = Ledger(out)
+    try:
+        with run_lock(out):
+            fn = ledger.redo if redo else ledger.undo
+            changed = fn(carry_id, by, note)
+    except KeyError as e:
+        return EXIT_INPUT, str(e).strip("'")
+    except LockedError as e:
+        return EXIT_LOCKED, str(e)
+    verb = "redo" if redo else "undo"
+    return EXIT_OK, f"{verb} {'recorded' if changed else 'already in effect'} for {carry_id}; rerun to apply"
 
 
 def cmd_undo(args, redo=False):
-    if not os.path.isfile(os.path.join(args.out, "ledger.jsonl")):
-        print(f"no ledger in {args.out}: run the tool there first", file=sys.stderr)
-        return EXIT_INPUT
-    ledger = Ledger(args.out)
-    try:
-        with run_lock(args.out):
-            fn = ledger.redo if redo else ledger.undo
-            changed = fn(args.carry_id, args.by, args.note)
-    except KeyError as e:
-        print(str(e), file=sys.stderr)
-        return EXIT_INPUT
-    except LockedError as e:
-        print(str(e), file=sys.stderr)
-        return EXIT_LOCKED
-    verb = "redo" if redo else "undo"
-    print(f"{verb} {'recorded' if changed else 'already in effect'} for {args.carry_id}; rerun to apply")
-    return EXIT_OK
+    code, message = execute_mark(args.out, args.carry_id, args.by, args.note, redo)
+    print(message, file=sys.stderr if code else sys.stdout)
+    return code
 
 
 def cmd_validate(args):
@@ -269,8 +283,6 @@ def main(argv=None):
     v.add_argument("--pack", required=True)
     args = ap.parse_args(argv)
     if args.cmd == "run":
-        if args.max_queue_fraction is None:
-            args.max_queue_fraction = load_config(args.config).get("queue_threshold_fraction", 0.25)
         return cmd_run(args)
     if args.cmd in ("undo", "redo"):
         return cmd_undo(args, redo=args.cmd == "redo")
