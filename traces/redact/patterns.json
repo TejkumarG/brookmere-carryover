@@ -1,0 +1,7 @@
+{
+  "description": "Redaction by hash. Email-like tokens whose lowercase SHA-256 equals a listed hash are replaced with [REDACTED]. The secrets themselves are not stored.",
+  "replacement": "[REDACTED]",
+  "patterns": [
+    {"label": "user email", "sha256_lowercase": "866bdff6ed4787d5bfed1a35abbf709538054b57c4fb152f67034f1b5833b412"}
+  ]
+}
