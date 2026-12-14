@@ -18,7 +18,7 @@ Other packs (for example the hidden set or version 3):
 
 **Requirements:** Python 3.10 or later, standard library only. No model, no network, no GPU. Developed and timed on an Apple M3 laptop with 8 GB RAM.
 
-**Exit codes:** `0` ok. `2` input cannot be processed. `3` queue larger than `queue_threshold_fraction` of incoming reviews (outputs are still written, so a release pipeline can gate on it). `4` another run holds the lock.
+**Exit codes:** `0` ok. `2` input cannot be processed (missing or unreadable file, invalid `--prior-carry`, bad config, output folder not writable). `3` needs attention: the queue is above `queue_threshold_fraction` or lost reviews are above `lost_threshold_fraction` of incoming reviews, a field could not be mapped, or no reviews came in. Outputs are still written, so a release pipeline can gate on it. `4` another run holds the lock.
 
 ## What it writes (`out/`)
 
@@ -42,10 +42,10 @@ python3 -m carryover redo --out out --carry-id <carry_id> --by "<engineer>"
 ## How matching works
 
 1. **Load and validate.** Malformed rows, duplicate ids, unknown documents, spans out of range, claims whose region differs from their document, and conflicting reviews are quarantined and listed in `issues.jsonl`. A missing required file stops the run with exit code 2.
-2. **Normalise.** Field renames come from the changelog (`` `a` is now `b` ``) and from `config/default.json`, composed across versions. Assets are resolved per region: renames, plus crew-chat shorthand such as `P5` to `P-05`. A shorthand that could mean a sibling asset in service on the message date (for example V-04 and V-04A) is marked ambiguous. Objects are normalised with a shorthand dictionary.
-3. **Anchor.** Each old claim's quote is located in its document revision. When the document changed, the old range is mapped onto the new revision with a character diff, which records whether the quoted text survived unchanged.
+2. **Normalise.** Field renames come from the changelog ("`a` is now `b`", "renamed `a` to `b`", "`a` -> `b`" and similar) and from `config/default.json`, composed across versions. A stated rename is ignored if the old field is still in use. A field that disappears with no stated rename is mapped only when the data shows it unambiguously (at least 90% of matching claims, same asset and object), and that is logged. Otherwise it is reported as unmapped and the run exits 3. Assets are resolved per region: renames, plus crew-chat shorthand such as `P5` to `P-05`. A shorthand that could mean a sibling asset in service on the message date (for example V-04 and V-04A) is marked ambiguous. Objects are normalised with a shorthand dictionary.
+3. **Anchor.** Each old claim's quote is located in its document revision. When the document changed, the old range is mapped onto the new revision with a character diff, which records whether the quoted text and the whole sentence around it survived unchanged. An edit next to the quote, such as "... was ruled out", blocks the carry.
 4. **Match.** Within a region, document, asset and field, an old claim is linked to a new claim whose span overlaps the mapped anchor.
-5. **Decide**, with the rule recorded in `rule_id`:
+5. **Decide**, with the rule recorded in `rule_id`. Objects are compared in word order with numbers kept whole; filler words are dropped only for informal shorthand text. A claim whose asset is not listed in its document, or a new version that states both a claim and its negation, goes to the queue.
 
 | Situation | Outcome |
 |---|---|
@@ -75,7 +75,7 @@ From `eval/results/evaluation.json` (regenerate with `python3 eval/evaluate.py`)
 | Lost (should have carried, did not) | 0 |
 | Whole pack: 271 reviews in | 251 target claims carried (225 confirmed, 26 rejected), 17 queued (13 high priority), 4 reviews not carried |
 | Determinism | 20 runs, 1 distinct output |
-| Time per 1,000 claims | about 0.05 s (371 claims), 0.07 s (18,550 claims, pack replicated 50 times) |
+| Time per 1,000 claims | about 0.06 s (371 claims), 0.08 s (18,550 claims, pack replicated 50 times) |
 | Cost per 1,000 claims | 0 (no model, no paid service) |
 
 Synthetic version 3 (`eval/make_v3.py`: a field rename, an asset rename, one corrected and one negated report): 249 carried, 19 queued (the 17 still-open v2 items plus the 2 planted changes, both caught), 0 lost. See `eval/results/synthetic_v3_chain_summary.json`.
@@ -88,7 +88,19 @@ Synthetic version 3 (`eval/make_v3.py`: a field rename, an asset rename, one cor
 python3 -m unittest discover -s tests
 ```
 
-The 18 tests cover the labelled examples, region isolation (including a same-id twin in the other region), identical reruns, restart after a torn ledger line and a stale lock, undo and redo, malformed and duplicate rows, conflicting reviews, bad spans, injected instructions, the v1 to v3 chain, and a `--prior-carry` run matching the full chain.
+The 28 tests cover the labelled examples, region isolation (including a same-id twin in the other region), identical reruns, restart after a torn ledger line and a stale lock, undo and redo, malformed and duplicate rows, conflicting reviews, bad spans, injected instructions, the v1 to v3 chain, a `--prior-carry` run matching the full chain, changelog wording variants, and a regression test for each wrong carry found by the independent test agents.
+
+## Independent testing
+
+Three separate agents tested the tool without being told how it works:
+
+| Agent | What it did | Found | Status |
+|---|---|---|---|
+| Blind audit | Hand-labelled 60 reviewed claims outside the 40 labels before reading the code, then built five v3 variants | 60 of 60 agreed. Unstated or differently worded field renames lost up to 135 reviews with exit 0 | Fixed: wider parsing, safe inference, loud failure |
+| Wrong-carry hunt | 25 crafted perturbations | 11 wrong carries: meaning changed next to the quote, numbers or word order ignored, filler words dropped from formal text, claim and its negation both present, stale asset, rename onto an existing asset, "wear and tear" split, withdrawn rename in changelog prose. No cross-region carry possible | All fixed; each has a regression test |
+| Robustness | Environment variance, 80 random kills mid-run, up to 6 concurrent runs, about 120 malformed inputs | Determinism, restart and locking held. Malformed input and bad `--prior-carry` files caused tracebacks or silent zero-carry runs | Fixed: 0 tracebacks on rerun; bad `--prior-carry` exits 2 |
+
+All fixes left the results on the provided pack unchanged.
 
 ## Layout
 

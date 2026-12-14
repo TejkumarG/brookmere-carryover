@@ -21,7 +21,7 @@ def doc_date(doc):
 
 
 class SubjectResolver:
-    """Resolution result: (asset_id, status, note). status is exact, renamed, shorthand, ambiguous or unknown."""
+    """Resolution result: (asset_id, status, note). status is exact, renamed, shorthand, ambiguous, mismatch or unknown."""
 
     def __init__(self, pack, cfg):
         self.pack = pack
@@ -47,6 +47,9 @@ class SubjectResolver:
         register = self.by_region.get(region, {})
         renamed = self._rename(region, subject)
         if renamed in register:
+            doc_assets = {self._rename(region, a) for a in doc.get("asset_ids", [])}
+            if doc_assets and renamed not in doc_assets:
+                return renamed, "mismatch", f"{renamed} is not among the assets of {doc.get('doc_id', 'the document')} {sorted(doc_assets)}"
             return (renamed, "exact" if renamed == subject else "renamed",
                     "" if renamed == subject else f"{subject} renamed to {renamed}")
         p = _parse(subject)

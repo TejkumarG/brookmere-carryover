@@ -13,8 +13,8 @@ import time
 from collections import Counter
 
 from .engine import TOOL_VERSION, load_config, run_pack
-from .pack import PackError, load_pack
-from .store import Ledger, LockedError, dumps, read_jsonl, run_lock, write_atomic, write_jsonl
+from .pack import DECISIONS, PackError, load_pack
+from .store import Ledger, LockedError, dumps, remove_temp_files, run_lock, write_atomic, write_jsonl
 
 EXIT_OK, EXIT_INPUT, EXIT_QUEUE, EXIT_LOCKED = 0, 2, 3, 4
 
@@ -95,19 +95,69 @@ def _report(summaries, final_rows, lost, issues):
     return "\n".join(lines) + "\n"
 
 
+def load_prior(path):
+    """Strictly read a carryover.jsonl from an earlier run; any malformed row stops the run (exit 2)."""
+    try:
+        with open(path, "rb") as f:
+            lines = f.read().decode("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        raise PackError(f"cannot read --prior-carry {path}: {e}") from e
+    rows, problems = [], []
+    for n, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            problems.append(f"line {n}: not JSON")
+            continue
+        if not isinstance(row, dict) or not isinstance(row.get("claim_id"), str):
+            problems.append(f"line {n}: not an object with a claim_id")
+        elif row.get("action") not in ("carry", "queue"):
+            problems.append(f"line {n}: action must be carry or queue")
+        elif row["action"] == "carry" and row.get("decision") not in DECISIONS:
+            problems.append(f"line {n}: carried decision must be one of {DECISIONS}")
+        elif "target_version" in row and (isinstance(row["target_version"], bool)
+                                          or not isinstance(row["target_version"], int)):
+            problems.append(f"line {n}: target_version must be an integer")
+        else:
+            rows.append(row)
+    if problems:
+        raise PackError(f"--prior-carry {path} is not a valid carry output: " + "; ".join(problems[:3]))
+    if not rows:
+        raise PackError(f"--prior-carry {path} has no rows")
+    return rows
+
+
+def _fraction(text):
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not 0 <= value <= 1:  # also rejects nan
+        raise argparse.ArgumentTypeError("must be between 0 and 1")
+    return value
+
+
 def cmd_run(args):
-    cfg = load_config(args.config)
     out = args.out
     try:
+        cfg = load_config(args.config)
         with run_lock(out):
+            remove_temp_files(out)
             t0 = time.perf_counter()
             ledger = Ledger(out)
             undone = ledger.undone()
-            prior = read_jsonl(args.prior_carry) if args.prior_carry else None
+            prior = load_prior(args.prior_carry) if args.prior_carry else None
             pack, steps = run_pack(args.pack, cfg, prior_rows=prior, suppressed_ids=undone)
             elapsed = time.perf_counter() - t0
             if not steps:
-                print("nothing to do: the pack has no later claims version than the reviewed one", file=sys.stderr)
+                orphan = sorted(v for v in pack.reviews if not pack.claims.get(v))
+                if orphan:
+                    print(f"nothing to do: reviews_v{orphan[0]}.jsonl has no matching claims_v{orphan[0]}.jsonl; "
+                          f"add it or pass --prior-carry", file=sys.stderr)
+                else:
+                    print("nothing to do: the pack has no later claims version than the reviewed one", file=sys.stderr)
                 return EXIT_INPUT
             run_hash = hashlib.sha256(json.dumps({
                 "inputs": pack.input_hashes, "tool": TOOL_VERSION, "code": _code_hash(), "config": cfg,
@@ -140,6 +190,9 @@ def cmd_run(args):
     except PackError as e:
         print(f"input error: {e}", file=sys.stderr)
         return EXIT_INPUT
+    except (OSError, ValueError) as e:  # unreadable config, unwritable out dir
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_INPUT
 
     last = summaries[-1]
     print(json.dumps({"run_id": run_hash, "out": os.path.abspath(out), "final_step": last["step"],
@@ -151,6 +204,9 @@ def cmd_run(args):
         if issue["kind"] in ("inferred_field_rename", "unmapped_field"):
             print(f"warning: {issue['detail']}", file=sys.stderr)
             attention = attention or issue["kind"] == "unmapped_field"
+    if last["reviews_in"] == 0:
+        print("no reviews came in: nothing was carried (check reviews or --prior-carry)", file=sys.stderr)
+        attention = True
     reviews_in = max(last["reviews_in"], 1)
     if last["target_rows"]["queue"] / reviews_in > args.max_queue_fraction:
         print(f"queue above threshold {args.max_queue_fraction:.0%} of incoming reviews", file=sys.stderr)
@@ -164,6 +220,9 @@ def cmd_run(args):
 
 
 def cmd_undo(args, redo=False):
+    if not os.path.isfile(os.path.join(args.out, "ledger.jsonl")):
+        print(f"no ledger in {args.out}: run the tool there first", file=sys.stderr)
+        return EXIT_INPUT
     ledger = Ledger(args.out)
     try:
         with run_lock(args.out):
@@ -199,7 +258,7 @@ def main(argv=None):
     r.add_argument("--out", default="out")
     r.add_argument("--config")
     r.add_argument("--prior-carry", help="carryover.jsonl from an earlier run, used as the starting reviews")
-    r.add_argument("--max-queue-fraction", type=float, default=None)
+    r.add_argument("--max-queue-fraction", type=_fraction, default=None)
     for name in ("undo", "redo"):
         u = sub.add_parser(name, help=f"{name} one carried review (takes effect on the next run)")
         u.add_argument("--out", default="out")

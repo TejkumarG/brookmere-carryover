@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -33,20 +34,30 @@ def write_jsonl(path, rows):
 
 
 def read_jsonl(path):
-    """Read JSONL, skipping a torn final line left by an interrupted append."""
+    """Read JSONL objects, skipping a torn final line left by an interrupted append and any non-object line."""
     rows = []
     if not os.path.exists(path):
         return rows
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
                 continue
+            if isinstance(row, dict):
+                rows.append(row)
     return rows
+
+
+def remove_temp_files(out_dir):
+    """Clear temp files left by a run killed mid-write (only called while holding the lock)."""
+    for d, _, files in os.walk(out_dir):
+        for name in files:
+            if name.startswith(".tmp-"):
+                os.unlink(os.path.join(d, name))
 
 
 class LockedError(Exception):
@@ -65,8 +76,15 @@ def run_lock(out_dir):
             try:
                 with open(path) as f:
                     pid = int(f.read().strip() or 0)
+                if pid <= 0:
+                    # a run killed between creating and writing the lock; give a live run time to write its pid
+                    if time.time() - os.path.getmtime(path) < 5:
+                        raise LockedError(f"another run is starting and holds {path}")
+                    raise ValueError("no pid recorded")
                 os.kill(pid, 0)
-            except (ValueError, ProcessLookupError, PermissionError, FileNotFoundError):
+            except PermissionError:
+                raise LockedError(f"another run (pid {pid}, another user) holds {path}") from None
+            except (ValueError, ProcessLookupError, FileNotFoundError):
                 # stale lock from a run that died; take it over
                 try:
                     os.unlink(path)
@@ -100,13 +118,13 @@ class Ledger:
         state = {}
         for ev in self.events():
             if ev.get("event") == "undo":
-                state[ev["carry_id"]] = True
+                state[ev.get("carry_id")] = True
             elif ev.get("event") == "redo":
-                state[ev["carry_id"]] = False
+                state[ev.get("carry_id")] = False
         return frozenset(k for k, v in state.items() if v)
 
     def applied(self):
-        return {ev["carry_id"] for ev in self.events() if ev.get("event") == "carry"}
+        return {ev.get("carry_id") for ev in self.events() if ev.get("event") == "carry"}
 
     def _append(self, rows):
         if not rows:
@@ -140,6 +158,8 @@ class Ledger:
         return True
 
     def redo(self, carry_id, by, note=""):
+        if carry_id not in self.applied():
+            raise KeyError(f"carry {carry_id} is not in the ledger")
         if carry_id not in self.undone():
             return False
         self._append([{"event": "redo", "carry_id": carry_id, "by": by, "note": note,

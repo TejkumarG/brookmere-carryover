@@ -56,26 +56,68 @@ def _sha256(path):
 def _read_jsonl(pack, path):
     name = os.path.basename(path)
     rows = []
-    with open(path, encoding="utf-8-sig") as f:
-        for n, line in enumerate(f, 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as e:
-                pack.issue("malformed_json", name, str(e), line=n)
-                continue
-            if not isinstance(row, dict):
-                pack.issue("malformed_row", name, "row is not an object", line=n)
-                continue
-            rows.append((n, row))
+    for n, line in _lines(pack, path):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError) as e:
+            pack.issue("malformed_json", name, str(e)[:200], line=n)
+            continue
+        if not isinstance(row, dict):
+            pack.issue("malformed_row", name, "row is not an object", line=n)
+            continue
+        rows.append((n, row))
     return rows
 
 
-def _read_csv(path):
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return [{(k or "").strip(): (v or "").strip() for k, v in r.items()} for r in csv.DictReader(f)]
+def _open_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise PackError(f"cannot read {os.path.basename(path)}: {e.strerror or e}") from e
+
+
+def _lines(pack, path):
+    """Yield (line number, text) decoding each line on its own; undecodable lines become issues."""
+    name = os.path.basename(path)
+    data = _open_bytes(path)
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    for n, raw in enumerate(data.splitlines(), 1):
+        try:
+            yield n, raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            pack.issue("bad_encoding", name, f"line is not valid UTF-8 ({e.reason})", line=n)
+
+
+def _read_csv(pack, path):
+    name = os.path.basename(path)
+    text = "\n".join(line for _, line in _lines(pack, path))
+    rows = []
+    for n, r in enumerate(csv.DictReader(text.splitlines()), 2):
+        if None in r or any(v is None for v in r.values()):
+            pack.issue("bad_csv_row", name, "row has a different number of columns than the header", line=n)
+            continue
+        rows.append({k.strip(): v.strip() for k, v in r.items()})
+    return rows
+
+
+def _as_int(value):
+    """Integer from an int or a digit string; None otherwise (bools and fractions are rejected)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value)
+    return None
+
+
+def _wrong_types(row, str_fields):
+    return [k for k in str_fields if not isinstance(row.get(k), str) or not row[k].strip()]
 
 
 def _versioned(root, pattern):
@@ -107,7 +149,10 @@ def load_pack(root):
     for name in sorted(tracked):
         path = os.path.join(root, name)
         if os.path.exists(path):
-            pack.input_hashes[name] = _sha256(path)
+            try:
+                pack.input_hashes[name] = _sha256(path)
+            except OSError as e:
+                raise PackError(f"cannot read {name}: {e.strerror or e}") from e
 
     _load_sources(pack, os.path.join(root, "sources.jsonl"))
     _load_assets(pack, os.path.join(root, "assets.csv"))
@@ -117,8 +162,7 @@ def load_pack(root):
     for v, path in sorted(review_files.items()):
         pack.reviews[v] = _load_reviews(pack, path, pack.claims.get(v, {}))
     for v, path in sorted(changelog_files.items()):
-        with open(path, encoding="utf-8-sig") as f:
-            pack.changelogs[v] = f.read()
+        pack.changelogs[v] = "\n".join(line for _, line in _lines(pack, path))
     return pack
 
 
@@ -130,9 +174,16 @@ def _load_sources(pack, path):
         if missing:
             pack.issue("missing_field", "sources.jsonl", f"missing {missing}", line=n)
             continue
-        try:
-            row["revision"] = int(row["revision"])
-        except (TypeError, ValueError):
+        bad = _wrong_types(row, ("doc_id", "region")) + (["text"] if not isinstance(row["text"], str) else [])
+        assets = row.get("asset_ids", [])
+        if not isinstance(assets, list) or not all(isinstance(a, str) for a in assets):
+            bad.append("asset_ids")
+        if bad:
+            pack.issue("bad_value", "sources.jsonl", f"wrong type or empty: {bad}", line=n)
+            continue
+        row["asset_ids"] = assets
+        row["revision"] = _as_int(row["revision"])
+        if row["revision"] is None:
             pack.issue("bad_value", "sources.jsonl", "revision is not an integer", line=n)
             continue
         key = (row["doc_id"], row["revision"])
@@ -158,7 +209,7 @@ def _load_sources(pack, path):
 
 
 def _load_assets(pack, path):
-    for row in _read_csv(path):
+    for row in _read_csv(pack, path):
         key = (row.get("region", ""), row.get("asset_id", ""))
         if not all(key):
             pack.issue("bad_asset_row", "assets.csv", f"missing region or asset_id: {row}")
@@ -173,7 +224,7 @@ def _load_renames(pack, path):
     if not os.path.exists(path):
         return
     direct = {}
-    for row in _read_csv(path):
+    for row in _read_csv(pack, path):
         key = (row.get("region", ""), row.get("old_id", ""))
         new = row.get("new_id", "")
         if not all(key) or not new:
@@ -184,8 +235,12 @@ def _load_renames(pack, path):
             direct[key] = None
             continue
         direct[key] = new
-    for (region, old), new in direct.items():
+    for (region, old), new in sorted(direct.items(), key=lambda kv: (kv[0], kv[1] or "")):
         if new is None:
+            continue
+        if (region, old) in pack.assets and (region, new) in pack.assets:
+            pack.issue("rename_collision", "asset_renames.csv",
+                       f"{old} -> {new} in {region}: both are separate assets in the register; rename ignored")
             continue
         seen = {old}
         cur = new
@@ -207,11 +262,16 @@ def _load_claims(pack, path):
     for n, row in _read_jsonl(pack, path):
         missing = [k for k in CLAIM_REQUIRED if k not in row]
         if missing:
-            pack.issue("missing_field", name, f"missing {missing}", line=n, claim_id=row.get("claim_id"))
+            pack.issue("missing_field", name, f"missing {missing}", line=n)
             continue
-        try:
-            row["doc_revision"] = int(row["doc_revision"])
-        except (TypeError, ValueError):
+        bad = _wrong_types(row, [k for k in CLAIM_REQUIRED if k != "doc_revision"])
+        if row.get("polarity") not in (None, "positive", "negative"):
+            bad.append("polarity")
+        if bad:
+            pack.issue("bad_value", name, f"wrong type or empty: {bad}", line=n)
+            continue
+        row["doc_revision"] = _as_int(row["doc_revision"])
+        if row["doc_revision"] is None:
             pack.issue("bad_value", name, "doc_revision is not an integer", line=n, claim_id=row["claim_id"])
             continue
         cid = row["claim_id"]
@@ -248,6 +308,9 @@ def _load_reviews(pack, path, claims):
     for n, row in _read_jsonl(pack, path):
         cid = row.get("claim_id")
         decision = row.get("decision")
+        if not isinstance(cid, str):
+            pack.issue("bad_value", name, "claim_id is not a string", line=n)
+            continue
         if decision not in DECISIONS:
             pack.issue("bad_decision", name, f"decision {decision!r} not in {DECISIONS}", line=n, claim_id=cid)
             continue

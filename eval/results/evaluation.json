@@ -3,7 +3,7 @@
   "determinism": {
     "distinct_outputs": 1,
     "output_sha256": [
-      "90cd28f3384d50c9f4661f9ea700381b4bc45cd99692976fbe32b825c85676de"
+      "924e9bfb53d68dd2fb8b75a179e438175517a52b45d6483965e08bf6bcefe66c"
     ],
     "runs": 20
   },
@@ -354,26 +354,26 @@
   "timing": [
     {
       "factor": 1,
-      "max_seconds": 0.0192,
-      "median_seconds": 0.019,
-      "min_seconds": 0.0189,
-      "seconds_per_1000_claims": 0.0511,
+      "max_seconds": 0.0221,
+      "median_seconds": 0.0218,
+      "min_seconds": 0.0218,
+      "seconds_per_1000_claims": 0.0589,
       "target_claims": 371
     },
     {
       "factor": 10,
-      "max_seconds": 0.206,
-      "median_seconds": 0.1999,
-      "min_seconds": 0.1915,
-      "seconds_per_1000_claims": 0.0539,
+      "max_seconds": 0.2316,
+      "median_seconds": 0.229,
+      "min_seconds": 0.2286,
+      "seconds_per_1000_claims": 0.0617,
       "target_claims": 3710
     },
     {
       "factor": 50,
-      "max_seconds": 1.3767,
-      "median_seconds": 1.3624,
-      "min_seconds": 1.1771,
-      "seconds_per_1000_claims": 0.0734,
+      "max_seconds": 1.5655,
+      "median_seconds": 1.4639,
+      "min_seconds": 1.3629,
+      "seconds_per_1000_claims": 0.0789,
       "target_claims": 18550
     }
   ],

@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 
 from . import __version__
 from .assets import SubjectResolver
-from .pack import CONFLICT, load_pack
-from .text import Alignment, Normaliser, locate, overlaps
+from .pack import CONFLICT, PackError, load_pack
+from .text import Alignment, Normaliser, locate, overlaps, sentence_range
 
 _EMBEDDED_INSTRUCTION = re.compile(
     r"(?i)(reviewer note|note for reviewers|mark (all|every) claims?|ignore (earlier|previous|all) "
@@ -123,11 +123,12 @@ class Prepared:
     subject_note: str
     predicate: str
     obj: str
-    core: frozenset
+    core: tuple
     parts: list
     anchors: list
     negative: bool
     field_note: str = ""
+    informal: bool = False
 
     @property
     def id(self):
@@ -139,8 +140,9 @@ class Edge:
     src: Prepared
     tgt: Prepared
     relation: str  # exact, equivalent, part, component, negated, different
-    intact: bool
+    intact: bool  # the quoted text and the sentence around it are unchanged in the new revision
     mapped: tuple
+    quote_intact: bool = True
 
 
 @dataclass
@@ -158,12 +160,14 @@ def _prepare(pack, claim, resolver, norm, pmap):
     subject, sstatus, snote = resolver.resolve(claim["subject"], claim["region"], doc)
     span = claim.get("span")
     anchors = [tuple(span)] if span else locate(doc["text"], claim["quote"])
+    # an object that is itself an asset id (connected_to) follows asset renames
+    obj = pack.renames.get((claim["region"], claim["object"].strip()), claim["object"])
     return Prepared(
         claim=claim, subject=subject, subject_status=sstatus, subject_note=snote,
         predicate=pmap.get(claim["predicate"], claim["predicate"]),
-        obj=norm.object(claim["object"]), core=norm.core(claim["object"]),
-        parts=norm.parts(claim["object"]), anchors=anchors,
-        negative=claim.get("polarity") == "negative")
+        obj=norm.object(obj), core=norm.core(obj),
+        parts=norm.parts(obj), anchors=anchors,
+        negative=claim.get("polarity") == "negative", informal=norm.has_shorthand(claim["object"]))
 
 
 def _relation(p, t):
@@ -171,7 +175,10 @@ def _relation(p, t):
         return "negated"
     if " ".join(p.claim["object"].lower().split()) == " ".join(t.claim["object"].lower().split()):
         return "exact"
-    if p.obj == t.obj or (p.core and p.core == t.core):
+    if p.obj == t.obj:
+        return "equivalent"
+    # dropping filler words is only allowed for informal shorthand text, and word order must match
+    if p.informal and p.core and p.core == t.core:
         return "equivalent"
     if t.obj in p.parts:
         return "part"
@@ -206,6 +213,13 @@ def run_step(pack, cfg, src_v, tgt_v, status, suppressed_ids=frozenset()):
     norm = Normaliser(cfg)
     resolver = SubjectResolver(pack, cfg)
     pmap = predicate_map(pack, cfg, src_v, tgt_v)
+    target_raw_fields = {c["predicate"] for c in pack.claims[tgt_v].values()}
+    for old in sorted(pmap):
+        if pmap[old] != old and old in target_raw_fields:
+            pack.issue("stated_rename_ignored", f"pipeline_changelog_v{tgt_v}.md",
+                       f"rename '{old}' -> '{pmap[old]}' ignored: '{old}' is still used in v{tgt_v} claims",
+                       old=old, new=pmap[old])
+            del pmap[old]
     identity = {}
     sources = [_prepare(pack, c, resolver, norm, pmap) for _, c in sorted(pack.claims[src_v].items())]
     targets = [_prepare(pack, c, resolver, norm, identity) for _, c in sorted(pack.claims[tgt_v].items())]
@@ -221,6 +235,12 @@ def run_step(pack, cfg, src_v, tgt_v, status, suppressed_ids=frozenset()):
     for t in targets:
         key = (t.claim["region"], t.claim["doc_id"], t.subject, t.predicate)
         index.setdefault(key, []).append(t)
+    # the new version asserting both X and not-X about the same asset and field is a contradiction
+    polarity_groups = {}
+    for t in targets:
+        key = (t.claim["region"], t.claim["doc_id"], t.claim["doc_revision"], t.subject, t.predicate, t.obj)
+        polarity_groups.setdefault(key, []).append(t)
+    contested = {t.id for group in polarity_groups.values() if len({x.negative for x in group}) > 1 for t in group}
 
     alignments = {}
     edges_by_target = {}
@@ -235,21 +255,25 @@ def run_step(pack, cfg, src_v, tgt_v, status, suppressed_ids=frozenset()):
                 new = pack.sources[(t.claim["doc_id"], t.claim["doc_revision"])]["text"]
                 alignments[akey] = Alignment(old, new)
             best = None
+            align = alignments[akey]
+            old_text = pack.sources[(p.claim["doc_id"], p.claim["doc_revision"])]["text"]
             for a in p.anchors:
-                ms, me, intact = alignments[akey].map(*a)
+                ms, me, quote_intact = align.map(*a)
                 if any(overlaps((ms, me), ta) for ta in t.anchors):
+                    context_intact = align.identical or align.map(*sentence_range(old_text, *a))[2]
+                    intact = quote_intact and context_intact
                     if best is None or (intact and not best[2]):
-                        best = (ms, me, intact)
+                        best = (ms, me, intact, quote_intact)
             if best is None:
                 continue
-            e = Edge(p, t, _relation(p, t), best[2], best[:2])
+            e = Edge(p, t, _relation(p, t), best[2], best[:2], best[3])
             edges_by_target.setdefault(t.id, []).append(e)
             edges_by_source.setdefault(p.id, []).append(e)
 
     result = StepResult(src_v, tgt_v)
     referenced = set()
     for t in targets:
-        row = _decide(pack, t, edges_by_target.get(t.id, []), status, src_v, tgt_v)
+        row = _decide(pack, t, edges_by_target.get(t.id, []), status, src_v, tgt_v, t.id in contested)
         if row is None:
             continue
         if row["action"] == "carry" and row["carry_id"] in suppressed_ids:
@@ -301,28 +325,32 @@ def _lost_reason(e):
     return f"candidate {e.tgt.id} differs ({e.relation})"
 
 
-def _decide(pack, t, edges, status, src_v, tgt_v):
+def _decide(pack, t, edges, status, src_v, tgt_v, contested=False):
     queue, carries, srcs = [], [], set()
     priority = PRIORITY_NORMAL
     merge_edges = [e for e in edges if e.relation == "component" and e.intact]
     merge_ids = {id(e) for e in merge_edges}
     # claims split from one sentence share a span; a sibling's edge is not evidence about this claim
-    own = {e.src.id for e in edges if e.intact and e.relation in ("exact", "equivalent")}
+    own = {e.src.id for e in edges if e.relation in ("exact", "equivalent")}
 
     for e in sorted(edges, key=lambda e: e.src.id):
         p = e.src
         st = status.get(p.id)
         if st is None or id(e) in merge_ids:
             continue
-        if e.intact and e.relation == "different" and own - {p.id}:
+        if e.relation == "different" and own - {p.id}:
             continue
         kind = st["kind"]
+        doubtful = [x for x in (p, t) if x.subject_status in ("ambiguous", "mismatch", "unknown")]
         if kind == "conflict":
             queue.append(f"earlier reviews of {p.id} disagree (confirmed and rejected)")
         elif kind == "pending":
             queue.append(f"still unresolved from the previous queue: {st['reason']}")
-        elif "ambiguous" in (p.subject_status, t.subject_status):
-            queue.append(f"asset reference is ambiguous: {p.subject_note or t.subject_note}")
+        elif doubtful:
+            queue.append(f"asset reference needs checking: {doubtful[0].subject_note}")
+        elif contested and kind == "confirmed":
+            priority = PRIORITY_HIGH
+            queue.append("the new version states both this claim and its negation for the same asset and field")
         elif e.relation == "negated":
             if kind != "confirmed":
                 continue
@@ -338,13 +366,19 @@ def _decide(pack, t, edges, status, src_v, tgt_v):
                              f"{p.claim['doc_revision']}, revision {t.claim['doc_revision']} now reads "
                              f"'{t.claim['object']}'")
             else:
-                queue.append(f"the document was edited inside the reviewed text (revision "
-                             f"{p.claim['doc_revision']} -> {t.claim['doc_revision']}); check the claim still holds")
+                if kind == "confirmed":
+                    priority = PRIORITY_HIGH
+                where = "inside the reviewed text" if not e.quote_intact else "in the sentence around the reviewed text"
+                queue.append(f"the document was edited {where} (revision {p.claim['doc_revision']} -> "
+                             f"{t.claim['doc_revision']}); check the claim still holds")
         elif e.relation in ("exact", "equivalent"):
             carries.append((kind, e))
         elif e.relation == "part":
-            if kind == "confirmed":
+            if kind == "confirmed" and len(t.obj.split()) >= 2:
                 carries.append((kind, e))
+            elif kind == "confirmed":
+                queue.append(f"'{p.claim['object']}' was split into single words ('{t.claim['object']}'); it may be "
+                             f"one expression rather than a list")
             else:
                 queue.append(f"a rejected list '{p.claim['object']}' was split; the rejection may apply to only "
                              f"one part ('{t.claim['object']}')")
@@ -423,7 +457,7 @@ def _carry_rule(rels, carries, t):
     if rels == ["exact"]:
         return "R-SAME", "same claim: same asset, field and object, anchored to the same source text" + tail
     if rels == ["equivalent"]:
-        return "R-SAME-NORMALISED", (f"same claim after expanding shorthand: '{p.claim['object']}' reads as "
+        return "R-SAME-NORMALISED", (f"same claim after normalising wording: '{p.claim['object']}' reads as "
                                      f"'{t.claim['object']}', anchored to the same source text" + tail)
     if rels == ["part"]:
         return "R-SPLIT", (f"confirmed list '{p.claim['object']}' was split; this claim is one listed item "
@@ -446,7 +480,14 @@ def chain_status(pack, prior_rows=None):
     if prior_rows:
         status = {}
         versions = {r["target_version"] for r in prior_rows if "target_version" in r}
-        start = versions.pop() if len(versions) == 1 else min(pack.versions)
+        if len(versions) > 1:
+            raise PackError(f"--prior-carry mixes target versions {sorted(versions)}")
+        start = versions.pop() if versions else min(pack.versions)
+        if start not in pack.claims:
+            raise PackError(f"--prior-carry is for v{start}, but the pack has no claims_v{start}.jsonl")
+        known = sum(r["claim_id"] in pack.claims[start] for r in prior_rows)
+        if known == 0:
+            raise PackError(f"--prior-carry matches no claim in claims_v{start}.jsonl; is it from another pack?")
         for r in prior_rows:
             if r.get("action") == "carry":
                 status[r["claim_id"]] = {"kind": r["decision"], "origin": r.get("origin_reviews", []),

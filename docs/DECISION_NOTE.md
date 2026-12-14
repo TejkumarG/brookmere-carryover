@@ -19,12 +19,12 @@
 
 ## Ranked risks
 
-1. **Unseen change types in the hidden set or v3** (new field, rename pattern or document type). Mitigation: field renames are read from each changelog; anything unmatched is not carried and listed with a reason. Unverified: live v3 behaviour.
-2. **Labels seen during profiling.** The 40 labels are not a blind holdout, so 25 correct, 0 wrong and 0 lost are indicative. Mitigation: rules come from the changelog and source text, not the labels. Unverified: accuracy on fresh labels.
+1. **Unseen change types in the hidden set or v3** (new field, rename pattern or document type). Mitigation: renames are read from the changelog in several phrasings, inferred from the data only when unambiguous, and otherwise reported with exit code 3. Unverified: live v3 behaviour.
+2. **Labels seen during profiling.** The 40 labels are not a blind holdout, so 25 correct, 0 wrong and 0 lost are indicative. Mitigation: rules come from the changelog and source text, not the labels. An independent agent labelled 60 further claims blind and agreed with the tool on all 60. Unverified: accuracy on the hidden set.
 3. **Shorthand dictionary coverage.** New crew chat slang will not normalise. Mitigation: unmatched shorthand produces no carry, and ambiguous assets queue. Unverified: the rate of reviews lost to new slang.
 4. **Split and merge detection relies on " and " and ", " separators.** Other list forms (semicolons, "plus", line breaks) will not be read as splits or merges. Mitigation: they fall to not carried or queue, never to a wrong carry. Unverified: list forms beyond this pack.
 5. **Synthetic v3 built by the same author.** It caught both planted changes and lost nothing (249 carried, 19 queued), but it tests only changes I anticipated. Unverified: the live v3.
-6. **Character diff on heavily rewritten documents.** Large rewrites can break the mapping from old to new text. Mitigation: any edit inside the reviewed text blocks the carry. Unverified: queue growth on heavily rewritten documents.
+6. **Character diff on heavily rewritten documents.** Large rewrites can break the mapping from old to new text. Mitigation: any edit inside the reviewed text or its sentence blocks the carry. A red-team agent found 11 wrong carries on crafted inputs before this check and the stricter object comparison were added; all 11 now queue. Unverified: queue growth on heavily rewritten documents.
 
 Hours spent: [hours]
 Author: [Your name]

@@ -3,7 +3,9 @@
 import difflib
 import re
 
-_PUNCT = re.compile(r"[^\w\s/]")
+# numbers keep their sign and decimal point; words keep internal "/" (o/c)
+_TOKEN = re.compile(r"[-+]?\d+(?:[.,]\d+)*|[a-z]+(?:/[a-z]+)*")
+_SENTENCE_END = re.compile(r"[.!?;](?=\s|$)|\n")
 
 
 class Normaliser:
@@ -13,19 +15,23 @@ class Normaliser:
         self.filler = set(cfg["filler_words"])
         self.list_seps = cfg["list_separators"]
 
+    def _raw_tokens(self, text):
+        s = re.sub(r"(?<=[a-z])-(?=[a-z])", "", text.lower())  # air-locked -> airlocked
+        return _TOKEN.findall(s)
+
     def object(self, text):
-        s = text.lower().strip()
-        s = re.sub(r"(?<=[a-z])-(?=[a-z])", "", s)      # air-locked -> airlocked
-        s = _PUNCT.sub(" ", s)
-        tokens = [self.shorthand.get(t, t) for t in s.split()]
-        s = " ".join(tokens)
+        s = " ".join(self.shorthand.get(t, t) for t in self._raw_tokens(text))
         for src, dst in self.synonyms:
-            s = re.sub(rf"\b{re.escape(src)}\b", dst, s)
+            s = re.sub(rf"(?<!\S){re.escape(src)}(?!\S)", dst, s)
         return " ".join(s.split())
 
+    def has_shorthand(self, text):
+        return any(t in self.shorthand for t in self._raw_tokens(text))
+
     def core(self, text):
-        """Content words of a normalised object, used for shorthand-tolerant equivalence."""
-        return frozenset(t for t in self.object(text).split() if t not in self.filler)
+        """Ordered content words without filler. Only meaningful for informal text that used shorthand:
+        dropping words such as 'hot' or 'bad' from a formal object could change its meaning."""
+        return tuple(t for t in self.object(text).split() if t not in self.filler)
 
     def parts(self, text):
         """Split a list-valued object ('a and b', 'a, b') into normalised parts; [] if not a list."""
@@ -34,6 +40,16 @@ class Normaliser:
             pieces = [p for piece in pieces for p in piece.split(sep)]
         pieces = [self.object(p) for p in pieces if p.strip()]
         return pieces if len(pieces) > 1 else []
+
+
+def sentence_range(text, start, end):
+    """Widen [start, end) to the sentence(s) containing it, so edits next to a quote are seen."""
+    s = 0
+    for m in _SENTENCE_END.finditer(text, 0, start):
+        s = m.end()
+    m = _SENTENCE_END.search(text, max(end - 1, start))
+    e = m.end() if m else len(text)
+    return s, max(e, end)
 
 
 def locate(text, quote):

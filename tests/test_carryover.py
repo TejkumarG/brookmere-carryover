@@ -194,6 +194,103 @@ class TestFaults(Tmp):
         self.assertTrue(all(r.get("warnings") for r in steps[0].rows))
 
 
+class TestRedTeam(Tmp):
+    """Regressions for wrong carries and crashes found by independent test agents."""
+
+    CAUSE = "c646a4a9aba0408d"  # v2 caused_by 'drive-end bearing wear', FR-RH-0001, carried confirmed in base
+
+    def revise(self, pack_dir, old, new, asset_ids=None, claim_updates=None):
+        """Add FR-RH-0001 revision 2 with one text replacement and move the cause claim onto it."""
+        src = os.path.join(pack_dir, "sources.jsonl")
+        rows = load_jsonl(src)
+        r1 = next(r for r in rows if r["doc_id"] == "FR-RH-0001")
+        r2 = dict(r1, revision=2, observed_at="2026-08-01T07:00:00Z", text=r1["text"].replace(old, new, 1))
+        if asset_ids:
+            r2["asset_ids"] = asset_ids
+        self.rewrite_jsonl(src, lambda rows: rows + [r2])
+
+        def move(rows):
+            for r in rows:
+                if r["claim_id"] == self.CAUSE:
+                    r["doc_revision"] = 2
+                    r.update(claim_updates or {})
+            return rows
+        self.rewrite_jsonl(os.path.join(pack_dir, "claims_v2.jsonl"), move)
+
+    def row_for(self, pack_dir, claim_id):
+        _, steps = run_pack(pack_dir, load_config())
+        return next((r for r in steps[0].rows if r["claim_id"] == claim_id), None)
+
+    def test_meaning_changed_next_to_the_quote_is_queued(self):
+        pack_dir = self.copy_pack()
+        self.revise(pack_dir, "drive-end bearing wear.", "drive-end bearing wear was ruled out on strip-down.")
+        row = self.row_for(pack_dir, self.CAUSE)
+        self.assertEqual((row["action"], row["priority"]), ("queue", "high"), row)
+
+    def test_asset_changed_in_document_but_not_in_claim_is_queued(self):
+        pack_dir = self.copy_pack()
+        self.revise(pack_dir, "Asset: P-05 (pump)", "Asset: P-09 (pump)", asset_ids=["P-09"])
+        self.assertEqual(self.row_for(pack_dir, self.CAUSE)["action"], "queue")
+
+    def test_claim_and_its_negation_together_are_both_queued(self):
+        pack_dir = self.copy_pack()
+        p = os.path.join(pack_dir, "claims_v2.jsonl")
+        self.rewrite_jsonl(p, lambda rows: rows + [dict(next(r for r in rows if r["claim_id"] == self.CAUSE),
+                                                          claim_id="cneg000000000001", polarity="negative")])
+        _, steps = run_pack(pack_dir, load_config())
+        rows = {r["claim_id"]: r for r in steps[0].rows}
+        for cid in (self.CAUSE, "cneg000000000001"):
+            self.assertEqual((rows[cid]["action"], rows[cid]["priority"]), ("queue", "high"))
+
+    def test_object_normalisation_keeps_numbers_order_and_formal_words(self):
+        from carryover.text import Normaliser
+        n = Normaliser(load_config())
+        self.assertNotEqual(n.object("pressure 4.5 bar"), n.object("pressure 5.4 bar"))
+        self.assertNotEqual(n.object("tripped at -5 C"), n.object("tripped at 5 C"))
+        self.assertNotEqual(n.core("low flow, high pressure"), n.core("high flow, low pressure"))
+        self.assertFalse(n.has_shorthand("motor running hot"))  # so 'hot' is not dropped as filler
+        self.assertEqual(n.core("cavitatn noise v loud"), n.core("cavitation noise"))
+
+    def test_rename_onto_existing_asset_is_ignored(self):
+        pack_dir = self.copy_pack()
+        with open(os.path.join(pack_dir, "asset_renames.csv"), "a") as f:
+            f.write("P-05,P-09,Rheinland,2026-06-01,CR-X\n")
+        pack, _ = run_pack(pack_dir, load_config())
+        self.assertIn("rename_collision", {i["kind"] for i in pack.issues})
+        self.assertNotIn(("Rheinland", "P-05"), pack.renames)
+
+    def test_withdrawn_rename_in_changelog_prose_is_ignored(self):
+        pack_dir = self.copy_pack()
+        with open(os.path.join(pack_dir, "pipeline_changelog_v2.md"), "a") as f:
+            f.write("\nA proposal that `owned_by` is now `last_work_approved_by` was withdrawn.\n")
+        pack, steps = run_pack(pack_dir, load_config())
+        self.assertIn("stated_rename_ignored", {i["kind"] for i in pack.issues})
+        self.assertEqual(len(steps[0].lost), 4)
+
+    def test_bad_inputs_do_not_crash(self):
+        pack_dir = self.copy_pack()
+        with open(os.path.join(pack_dir, "claims_v2.jsonl"), "ab") as f:
+            f.write(b'\xff\xfe{"a":1}\n' + b"[" * 100000 + b"\n")
+            f.write(json.dumps({"claim_id": "n1", "region": "Konkan", "doc_id": "FR-KO-0001", "doc_revision": 1.5,
+                                "subject": None, "predicate": "x", "object": [1], "quote": 3}).encode() + b"\n")
+        with open(os.path.join(pack_dir, "assets.csv"), "a") as f:
+            f.write("X-1,Konkan,pump,site,team,2020-01-01,,extra\n")
+        r = cli("run", "--pack", pack_dir, "--out", os.path.join(self.tmp, "o"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        kinds = {i["kind"] for i in load_jsonl(os.path.join(self.tmp, "o", "issues.jsonl"))}
+        self.assertTrue({"bad_encoding", "malformed_json", "bad_value", "bad_csv_row"} <= kinds, kinds)
+
+    def test_invalid_prior_carry_exits_2(self):
+        bad = os.path.join(self.tmp, "prior.jsonl")
+        for content in ("", "garbage\n", '{"claim_id": "x", "action": "carry", "decision": "maybe"}\n',
+                        '{"claim_id": "nope", "action": "carry", "decision": "confirmed", "target_version": 1}\n'):
+            with open(bad, "w") as f:
+                f.write(content)
+            r = cli("run", "--pack", PACK, "--out", os.path.join(self.tmp, "o"), "--prior-carry", bad)
+            self.assertEqual(r.returncode, 2, (content, r.stderr))
+            self.assertNotIn("Traceback", r.stderr)
+
+
 class TestChain(Tmp):
     def make_v3(self):
         out = os.path.join(self.tmp, "pack_v3")
