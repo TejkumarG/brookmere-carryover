@@ -1,0 +1,390 @@
+{
+  "cost_per_1000_claims_usd": 0.0,
+  "determinism": {
+    "distinct_outputs": 1,
+    "output_sha256": [
+      "90cd28f3384d50c9f4661f9ea700381b4bc45cd99692976fbe32b825c85676de"
+    ],
+    "runs": 20
+  },
+  "labelled": {
+    "by_relation": {
+      "meaning_changed": {
+        "queued": 2
+      },
+      "merged": {
+        "carried_correct": 1,
+        "queued": 1
+      },
+      "no_counterpart": {
+        "correctly_held": 4
+      },
+      "same": {
+        "carried_correct": 22
+      },
+      "split": {
+        "carried_correct": 2
+      }
+    },
+    "details": [
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "ce47e87dbc532655:carry"
+        ],
+        "v1_claim_id": "cc8c3d8f1b4bb8e5",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "split",
+        "review": "confirmed",
+        "rows": [
+          "c706c0e5a03f7d7d:carry",
+          "cbfef420901f1c52:carry"
+        ],
+        "v1_claim_id": "cb87273fd21d1c94",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c231780849f8247d:carry"
+        ],
+        "v1_claim_id": "c3e18bd5aca05833",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "correctly_held",
+        "relation": "no_counterpart",
+        "review": "rejected",
+        "rows": [],
+        "v1_claim_id": "c22a6350857f4f83",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "correctly_held",
+        "relation": "no_counterpart",
+        "review": "rejected",
+        "rows": [],
+        "v1_claim_id": "c1f333048b34e107",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "queued",
+        "relation": "meaning_changed",
+        "review": "confirmed",
+        "rows": [
+          "cebe5649c23387fc:queue"
+        ],
+        "v1_claim_id": "c7f75205fb39696a",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "cf47fe5805003008:carry"
+        ],
+        "v1_claim_id": "ce89739d8f38a7d8",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c1bba21adb809b73:carry"
+        ],
+        "v1_claim_id": "cc3c73c6c2d84c31",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c7c9d3519b0c6e4d:carry"
+        ],
+        "v1_claim_id": "c9a314aa4f59f1dc",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "split",
+        "review": "confirmed",
+        "rows": [
+          "c36debcb62697e65:carry",
+          "c44f7745bf056abe:carry"
+        ],
+        "v1_claim_id": "c8e60fa55e3173cf",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "cfa6ad3aff336d0b:carry"
+        ],
+        "v1_claim_id": "cbe47225d51f662a",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "cf9e1bc2125f0e01:carry"
+        ],
+        "v1_claim_id": "c64cc87f53468896",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c0a4b468398ff967:carry"
+        ],
+        "v1_claim_id": "c92b2e1fd857ee5c",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c2f84eda75f47d31:carry"
+        ],
+        "v1_claim_id": "cacb25ddc09c81a2",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c96b20717c23c9d7:carry"
+        ],
+        "v1_claim_id": "c0e01e1a005132a2",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c6c66b99bd8fabbe:carry"
+        ],
+        "v1_claim_id": "cbe0512c57325d57",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "cbad28c2696527df:carry"
+        ],
+        "v1_claim_id": "c5d9b72063a87004",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c901dcd1a90f114d:carry"
+        ],
+        "v1_claim_id": "c6a4243bb61dc9a5",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "ce42d146820a9e09:carry"
+        ],
+        "v1_claim_id": "c2d385cc2310e80e",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "correctly_held",
+        "relation": "no_counterpart",
+        "review": "rejected",
+        "rows": [],
+        "v1_claim_id": "c5f728169fe82e9b",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "cd08d3a542e69b25:carry"
+        ],
+        "v1_claim_id": "cc29ac2952e30c27",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "queued",
+        "relation": "merged",
+        "review": "confirmed",
+        "rows": [
+          "c62b7cbbd360f07b:queue"
+        ],
+        "v1_claim_id": "c7bba77d1f3563fc",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "ceea368aa5c4ff65:carry"
+        ],
+        "v1_claim_id": "c40555836e8dd352",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "rejected",
+        "rows": [
+          "ca6ade2bad441eb3:carry"
+        ],
+        "v1_claim_id": "ca78cce69ff23f95",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c8dfcf557113e496:carry"
+        ],
+        "v1_claim_id": "c783ddfeccdf722a",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "c4a9b8c7fbde089e:carry"
+        ],
+        "v1_claim_id": "cfe1ac94b52037dc",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "correctly_held",
+        "relation": "no_counterpart",
+        "review": "rejected",
+        "rows": [],
+        "v1_claim_id": "cebbf095beaf7dfc",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "confirmed",
+        "rows": [
+          "caa63e5b75a56c60:carry"
+        ],
+        "v1_claim_id": "c4bc0624fe72bde3",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "merged",
+        "review": "confirmed",
+        "rows": [
+          "ccd07639e8d11212:carry"
+        ],
+        "v1_claim_id": "c9c81fded8c726de",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "rejected",
+        "rows": [
+          "c306898b97f4f643:carry"
+        ],
+        "v1_claim_id": "c68c60de44e55390",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "carried_correct",
+        "relation": "same",
+        "review": "rejected",
+        "rows": [
+          "c8967ab38ad3ad45:carry"
+        ],
+        "v1_claim_id": "c89d0a3376e5c4f2",
+        "wrong_confirmed": false
+      },
+      {
+        "outcome": "queued",
+        "relation": "meaning_changed",
+        "review": "confirmed",
+        "rows": [
+          "c8526852a7887d4f:queue"
+        ],
+        "v1_claim_id": "c116f54e32c6206d",
+        "wrong_confirmed": false
+      }
+    ],
+    "labelled_reviewed": 32,
+    "outcomes": {
+      "carried_correct": 25,
+      "correctly_held": 4,
+      "queued": 3
+    },
+    "wrong_confirmed_carries": 0
+  },
+  "model": "none (deterministic rules)",
+  "timing": [
+    {
+      "factor": 1,
+      "max_seconds": 0.0192,
+      "median_seconds": 0.019,
+      "min_seconds": 0.0189,
+      "seconds_per_1000_claims": 0.0511,
+      "target_claims": 371
+    },
+    {
+      "factor": 10,
+      "max_seconds": 0.206,
+      "median_seconds": 0.1999,
+      "min_seconds": 0.1915,
+      "seconds_per_1000_claims": 0.0539,
+      "target_claims": 3710
+    },
+    {
+      "factor": 50,
+      "max_seconds": 1.3767,
+      "median_seconds": 1.3624,
+      "min_seconds": 1.1771,
+      "seconds_per_1000_claims": 0.0734,
+      "target_claims": 18550
+    }
+  ],
+  "whole_pack": {
+    "lost_reviews": 4,
+    "reviews_in": 271,
+    "target_rows": {
+      "carry:confirmed": 225,
+      "carry:rejected": 26,
+      "queue:high": 13,
+      "queue:normal": 4
+    }
+  }
+}

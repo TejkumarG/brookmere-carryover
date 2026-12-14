@@ -1,0 +1,102 @@
+{
+  "input_issues": 0,
+  "input_sha256": {
+    "asset_renames.csv": "60f13895c9f09180f54662914b11b103c4997bcaf96e36c8a894a7eff93e2f91",
+    "assets.csv": "cf32187cac084926bf4f1fff6d39c3e4fc4367a6638cb92c00fb2b307c8b74e1",
+    "claims_v1.jsonl": "35920ba03ad256434c1b48a75561b86bdc34db6168f2c87563aeb08b1c81a292",
+    "claims_v2.jsonl": "84817bdc36bfbe52bc696d7137f39c22d09b4a87c49d89a284b6a1b768dc1a2d",
+    "claims_v3.jsonl": "3112c6184587ad65e72089b84e6f6c928be322fbf8a73ef37c704692f0ab2deb",
+    "pipeline_changelog_v2.md": "22939aded4213aa08132ad7a9aad142e2738e463f0e04792cb8c8527c09ab0f4",
+    "pipeline_changelog_v3.md": "470306f398d597718ec2090d2a9ce23340e1cf7a1454220e53727f988b07cd77",
+    "reviews_v1.jsonl": "1f1c33589b8e45c968d35a58a8ab634aad7a0699e61213aba58aa363f67f97b3",
+    "sources.jsonl": "02388b59a819201cc6f259fbd4f9a6dfe689ae0fb761d907afd9b80ba4ce0af2"
+  },
+  "pack": "<synthetic v3 pack from eval/make_v3.py>",
+  "run_id": "6ee0e8e84de34cd8",
+  "steps": [
+    {
+      "carry_rules": {
+        "R-MERGED": 3,
+        "R-SAME": 223,
+        "R-SAME-NORMALISED": 17,
+        "R-SPLIT": 8
+      },
+      "per_region": {
+        "Konkan": {
+          "carry_": 0,
+          "carry_confirmed": 113,
+          "carry_rejected": 12,
+          "lost_reviews": 1,
+          "queue": 8
+        },
+        "Rheinland": {
+          "carry_": 0,
+          "carry_confirmed": 112,
+          "carry_rejected": 14,
+          "lost_reviews": 3,
+          "queue": 9
+        }
+      },
+      "reviews_in": 271,
+      "reviews_in_by_decision": {
+        "confirmed": 237,
+        "rejected": 34
+      },
+      "source_claims": 328,
+      "source_reviews": {
+        "carried": 250,
+        "lost": 4,
+        "queued_only": 17
+      },
+      "step": "v1->v2",
+      "suppressed_by_undo": 0,
+      "target_claims": 371,
+      "target_rows": {
+        "carry_confirmed": 225,
+        "carry_rejected": 26,
+        "queue": 17,
+        "queue_high_priority": 13
+      }
+    },
+    {
+      "carry_rules": {
+        "R-SAME": 249
+      },
+      "per_region": {
+        "Konkan": {
+          "carry_": 0,
+          "carry_confirmed": 112,
+          "carry_rejected": 12,
+          "queue": 9
+        },
+        "Rheinland": {
+          "carry_": 0,
+          "carry_confirmed": 111,
+          "carry_rejected": 14,
+          "queue": 10
+        }
+      },
+      "reviews_in": 251,
+      "reviews_in_by_decision": {
+        "confirmed": 225,
+        "rejected": 26
+      },
+      "source_claims": 371,
+      "source_reviews": {
+        "carried": 249,
+        "lost": 0,
+        "queued_only": 2
+      },
+      "step": "v2->v3",
+      "suppressed_by_undo": 0,
+      "target_claims": 371,
+      "target_rows": {
+        "carry_confirmed": 223,
+        "carry_rejected": 26,
+        "queue": 19,
+        "queue_high_priority": 2
+      }
+    }
+  ],
+  "tool_version": "0.1.0"
+}
