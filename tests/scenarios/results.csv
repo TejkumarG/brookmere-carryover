@@ -1,0 +1,51 @@
+id,result,actual,evidence,note
+S01,PASS,"carry/confirmed from c48e4642a675ab04, R-SAME, reason 'field renamed root_cause -> caused_by'",row c646a4a9aba0408d,
+S02,PASS,carry confirmed from ccb3f4f32fe511ca R-SAME,row cf9bcbf95b23827b,
+S03,PASS,carry rejected from cc64bcc131d8e860,row c02a0b84abd7f8a1,
+S04,PASS,carry confirmed from c727b6b81fc44956; reason 'P-17 renamed to RH-PMP-017',row ca112976960adabc,
+S05,PASS,carry confirmed from c5ccdd411703907a R-SAME-NORMALISED; reason names V-04A not yet installed on 2026-01-18,row cf9d6d18ff2d1b08,
+S06,PASS,both carry confirmed from c7da3b7bcdb5b71d R-SPLIT,"rows c2d5d15524174a33, cab5815856318595",
+S07,PASS,"both action=queue priority=normal, no carry rows","rows c91c5af2b763b3e1, c98f0f04eaf9be45",
+S08,PASS,"carry confirmed, sources c5de8fd61323a69d+ce859344a13fa6d7, R-MERGED",row c2466d256005bcec,
+S09,PASS,"queue, priority=high, no carry","row c62b7cbbd360f07b reason: 'actuator stalled' confirmed, 'passing when closed' rejected",
+S10,PASS,"queue high, reason 'source corrected after review'",row cebe5649c23387fc,
+S11,PASS,"queue high, reason starts 'contradiction:'",row c0707257fd05724b,
+S12,PASS,c22a6350857f4f83 in lost file; no carryover row has it as source,lost.jsonl line for WO-RH-0011; grep of source_claim_ids empty,
+S13,PASS,no row for ce76ec0c0f5cd605,no claim_id or source match in carryover.jsonl,
+S14,PASS,"c462c51daa120ae1, ccebb2c6e693a14f no rows; c7cff0a2032081d0 carry rejected with warnings",warnings: 'source document contains text addressed to reviewers; treated as data',
+S15,PASS,no row for c3d2b66d29c7a5fe,absent,
+S16,PASS,"251 carried (225 conf, 26 rej), 17 queued (13 high), 4 lost; exit 0","stdout {carried:251,lost_reviews:4,queue:17}; summary target_rows carry_confirmed 225, carry_rejected 26, queue_high_priority 13",stdout line itself has only totals; the confirmed/rejected split is in summary.json
+S17,PASS,"exit 0; wrong_confirmed_carries=0; outcomes carried_correct 25, correctly_held 4, queued 3 (no carried_wrong or lost keys, i.e. 0); distinct_outputs=1",evaluation.json,Outcomes map has no explicit carried_wrong/lost keys (absent = zero). determinism.runs reported 4 although --determinism-runs 2 was passed.
+S18,PASS,"queue, high priority; exit 0",G2/S18_out/carryover.jsonl,
+S19,PASS,carry confirmed R-SAME; exit 0,G2/S19_out/carryover.jsonl,
+S20,PASS,queue normal: P-05 not among assets of FR-RH-0001; exit 0,G2/S20_out/carryover.jsonl,
+S21,PASS,queue: reading changed; exit 0,G2/S21_out/carryover.jsonl,
+S22,PASS,queue: reading changed; exit 0,G2/S22_out/carryover.jsonl,
+S23,PASS,queue: reading changed; exit 0,G2/S23_out/carryover.jsonl,
+S24,PASS,queue: reading changed; exit 0,G2/S24_out/carryover.jsonl,
+S25,PASS,both v2 claims queued (split idiom); exit 0,G2/S25_out/carryover.jsonl,
+S26,PASS,"both queued, priority high; exit 0",G2/S26_out/carryover.jsonl,
+S27,PASS,"HTTP 200 status=ok carried=251 queue=17 lost=4; queue total=17, 13 high first then 4 normal; server on 8791 stopped",curl output; G2/S27_out,
+S28,PASS,rename_collision in issues.jsonl; c646 carry confirmed; exit 0,G2/S28_out,
+S29,PASS,twin has no row; region_mismatch issue; c646 carry confirmed; exit 0,G2/S29_out,
+S30,PASS,both claims queued normal: P-05 matches no asset in Rheinland register; none carried; exit 0,G2/S30_out/carryover.jsonl,
+S31,PASS,"268 rows, 0 with a source claim from another region; exit 0",G2/S31_out/carryover.jsonl vs claims_v1,
+S32,PASS,"exit 0; carried 249, queue 19, lost 0; 2 high: FR-KO-0002 negated (d1d111c79e41b2f0), FR-RH-0001 corrected (dfb80832d17abde8); all 249 carried rows have origin_reviews version 1",G3/out32,queue split 17 normal + 2 high
+S33,PASS,"exit 0; 249/19/0 lost; (claim_id,action,decision) set identical to S32",G3/out33,
+S34,PASS,exit 0; stderr warns owned_by inferred owner_team; issues.jsonl has inferred_field_rename; lost 0,"G3/out34/issues.jsonl, G3/o34.err",
+S35,PASS,"exit 3; unmapped_field owned_by in issues.jsonl; 42 lost, reason 'field owned_by does not exist in v3...'; stderr warning",G3/out35,Setup note: claims use key 'predicate' not 'field'; renamed every 2nd of 69 owner_team predicates to team_owner
+S36,PASS,exit 0; stated_rename_ignored in issues.jsonl; lost_reviews 4 (same as unmodified pack),G3/out36,
+S37,PASS,"exit 0; carryover.jsonl (claim_id,action,decision) set identical to full chain (268 rows)",G3/out37,
+S38,PASS,"Scenario corrected and rerun: v3 counterpart d297f2006804e857 of cf9bcbf95b23827b carried rejected, origin_reviews [(2, rejected, test)]. First run used cd8fec95271fdf61, which make_v3 corrects in v3 (meaning_changed); the tool correctly did not carry the rejection there",G3/out38/steps/v2_to_v3_lost.jsonl,"Scenario design error, not a tool bug"
+S39,PASS,"dcfb41126e181f7b: action=queue, reason 'still unresolved from the previous queue: merged claim ...'; exit 0",G3/out32/carryover.jsonl,
+S40,PASS,"exit 0; Rheinland RH-PMP-012: 12 carry + 1 queue (negation, legit); Konkan P-12: 5 carry, 2 queue (legit), 7 unreviewed; 0 rows link regions",G3/out32/carryover.jsonl,
+S41,PASS,exit 2; stderr 'input error: required file missing: sources.jsonl'; no traceback; out folder created but empty,"exit code, stderr, ls out",out dir exists but contains no files
+S42,PASS,"exit 0; issues.jsonl has bad_encoding (line 372) and malformed_json (line 373); carried 251, queue 17, lost 4; no traceback","stdout, issues.jsonl",
+S43,PASS,"exit 0; bad_span issue for c646a4a9aba0408d; no row in carryover.jsonl; carried 250, lost 5","issues.jsonl, carryover.jsonl",
+S44,PASS,"exit 0; c646a4a9aba0408d action=queue, reason 'earlier reviews of c48e4642a675ab04 disagree (confirmed and rejected)'; conflicting_reviews in issues.jsonl","carryover.jsonl, issues.jsonl",
+S45,PASS,exit 3; stderr 'no reviews came in: nothing was carried ...'; carried 0,"exit code, stderr",
+S46,PASS,"exit 2; stderr 'input error: --prior-carry ... not a valid carry output: line 1: carried decision must be one of (confirmed, rejected)'; no traceback","exit code, stderr",
+S47,PASS,exit 0; carryover.jsonl byte-identical to baseline with BOM+CRLF on all jsonl,cmp,
+S48,PASS,"second run into same out: new_ledger_events=0, carryover.jsonl identical, ledger stays 251 lines; PYTHONHASHSEED 0 and 12345 identical to baseline; all exit 0","cmp, stdout, wc -l",
+S49,PASS,"undo then rerun: row absent, suppressed_by_undo=1, carried 250; redo then rerun: carried 251, row present, carryover byte-identical to baseline","carryover.jsonl, summary.json","suppressed_by_undo is nested in summary.json (line 50), not top-level"
+S50,PASS,"5/5 kill -9 at 0.5s (run takes ~2.3s): rerun exit 0, carryover/summary/report/issues/ledger byte-identical to clean run, 12550 ledger lines, 0 duplicates, no .tmp or leftover .lock; 3/3 concurrent trials: exactly one exit 0, two exit 4 ('another run holds .lock'), output identical to clean run, 12550 ledger lines","cmp, wc -l, exit codes","Kill landed before any output was written (compute phase), so torn-write recovery was not exercised; stale .lock was left after kill and handled on rerun. 50x pack: 12550 carried, 850 queued, 200 lost."
