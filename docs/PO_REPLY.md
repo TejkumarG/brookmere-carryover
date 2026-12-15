@@ -13,4 +13,4 @@ Every automatic carry records why it was made, can be traced back to the origina
 As a next step, I suggest one engineer clears this queue with me in a 30-minute session. We then run the tool on each upgrade and send you the numbers, so you can see whether the queue stays small.
 
 Kind regards,
-[Your name]
+Tej Kumar

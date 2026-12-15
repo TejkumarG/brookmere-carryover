@@ -26,5 +26,5 @@
 5. **Synthetic v3 built by the same author.** It caught both planted changes and lost nothing (249 carried, 19 queued), but it tests only changes I anticipated. Unverified: the live v3.
 6. **Character diff on heavily rewritten documents.** Large rewrites can break the mapping from old to new text. Mitigation: any edit inside the reviewed text or its sentence blocks the carry. A red-team agent found 11 wrong carries on crafted inputs before this check and the stricter object comparison were added; all 11 now queue. Unverified: queue growth on heavily rewritten documents.
 
-Hours spent: [hours]
-Author: [Your name]
+Hours spent: about 3 hours of recorded session time (2.6 h measured on 15 December, before final presentation prep), plus any time declared in traces/OFFLINE.md. Recompute with `python3 traces/redact/hours.py`.
+Author: Tej Kumar
